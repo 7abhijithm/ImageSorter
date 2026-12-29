@@ -62,6 +62,8 @@ def load_image(p: Path) -> Image.Image:
         return ImageOps.exif_transpose(raw).convert('RGB')
 
 def discover(source: Path, output: Path, recursive: bool):
+    source = source.resolve()
+    output = output.resolve()
     paths = source.rglob('*') if recursive else source.glob('*')
     resolved = []
     for p in paths:
