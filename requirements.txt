@@ -2,6 +2,6 @@ numpy>=1.26,<3
 Pillow>=10,<14
 transformers>=4.44,<5
 opencv-python>=4.10,<5
-safetensors>=0.4
+safetensors>=0.8.0
 pillow-heif>=0.18
 PySide6>=6.7,<7
