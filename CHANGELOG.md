@@ -13,6 +13,9 @@
 - Optional duplicate quality ranking with group-relative resolution, edge sharpness and extreme-luminance scores; ties and unreadable candidates are handled explicitly.
 - Quality metadata in CSV/HTML reports, retained across file operations and undo.
 
+### Fixed
+- Windows file identity checks use the same native handle metadata for source paths and opened files, avoiding false change detections.
+
 ### Improved
 - CLI copy and move now use the same SHA-256 verified transfer functions as the desktop GUI.
 - Versioned CLI/desktop release, fresh CPU-only Windows build environment and release provenance/checksums.
