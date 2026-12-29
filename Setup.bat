@@ -9,8 +9,9 @@ if not exist ".venv\Scripts\python.exe" (
   py -3.12 -m venv .venv || goto failed
 )
 ".venv\Scripts\python.exe" -m pip install --upgrade pip || goto failed
-".venv\Scripts\python.exe" -m pip install "torch>=2.6" --index-url https://download.pytorch.org/whl/cpu || goto failed
+".venv\Scripts\python.exe" -m pip install "torch>=2.6" torchvision --index-url https://download.pytorch.org/whl/cpu || goto failed
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto failed
+".venv\Scripts\python.exe" -m pip check || goto failed
 echo Setup complete. Run Run.bat.
 pause
 exit /b 0

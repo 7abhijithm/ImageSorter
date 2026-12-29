@@ -12,8 +12,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install "numpy>=1.26,<3" "Pillow>=10,<14" pytest "PySide6>=6.7,<7"
-      - run: python -m py_compile image_sorter.py gui.py safe_copy.py
-      - run: python -m pytest -v
+      - run: python -m py_compile app_version.py scripts/release_smoke.py scripts/collect_notices.py image_sorter.py gui.py safe_copy.py scan_cache.py scan_device.py file_operations.py image_quality.py comparison_dialog.py
+      - name: Automated tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v
+      - name: CLI release smoke test (synthetic images)
+        run: python scripts/release_smoke.py
       - name: GUI smoke test
         env:
           QT_QPA_PLATFORM: offscreen
