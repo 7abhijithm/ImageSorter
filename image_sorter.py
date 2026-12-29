@@ -12,11 +12,16 @@ import time
 import traceback
 import urllib.request
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
+from app_version import __version__
+from scan_cache import DuplicateCache, default_cache_path, fingerprint
+from scan_device import adaptive_batches, select_device
+from safe_copy import copy_verified, move_verified
+from image_quality import QUALITY_FIELDS, rank_duplicate_groups, rank_sort_key
 try:
     from pillow_heif import register_heif_opener
     register_heif_opener()
@@ -49,6 +54,7 @@ class Row:
     note: str = ''
     destination: Path | None = None
     status: str = 'planned'
+    quality: dict[str, str] = field(default_factory=dict)
 
 def unit(v):
     v = np.asarray(v, dtype=np.float32).reshape(-1)
@@ -134,18 +140,19 @@ def embedding_rows(mode, items, threshold, unavailable):
         rows.append(Row(mode, '_Review_' + reason, p, note=reason))
     return rows
 
-def visual_features(paths, batch_size=12):
+def visual_features(paths, batch_size=12, device_preference='auto'):
     import torch
     from transformers import AutoImageProcessor, AutoModel
-    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    device = select_device(device_preference, torch.cuda.is_available())
     print(f'Visual grouping: DINOv2 on {device.upper()}.', flush=True)
     # Only model files are downloaded; no user image is sent to any service.
     processor = AutoImageProcessor.from_pretrained(MODEL_ID, cache_dir=str(MODEL_ROOT / 'hf'), trust_remote_code=False, use_fast=False)
     model = AutoModel.from_pretrained(MODEL_ID, cache_dir=str(MODEL_ROOT / 'hf'), trust_remote_code=False, use_safetensors=True).eval().to(device)
     result, errors = [], []
-    for start in range(0, len(paths), batch_size):
-        good, images = [], []
-        for p in paths[start:start+batch_size]:
+
+    def process(batch):
+        good, images, missing = [], [], []
+        for p in batch:
             try:
                 im = load_image(p)
                 im.thumbnail((1280, 1280))
@@ -153,18 +160,24 @@ def visual_features(paths, batch_size=12):
                 images.append(im)
             except Exception as e:
                 print(f'Skipped unreadable: {p.name}: {e}')
-                errors.append((p, 'Unreadable'))
+                missing.append((p, 'Unreadable'))
+        found = []
         if images:
-            # Letterbox to preserve the entire picture, instead of center-cropping
-            # tall portraits or wide scenes before extracting features.
             boxed = [ImageOps.pad(im, (224, 224), color=(127, 127, 127)) for im in images]
             inp = processor(images=boxed, return_tensors='pt')
             inp = {k: v.to(device) for k,v in inp.items()}
             with torch.inference_mode():
                 vecs = model(**inp).last_hidden_state[:, 0, :].float().cpu().numpy()
-            for p, v in zip(good, vecs):
-                result.append((p, unit(v)))
-        print(f'Visual: {min(start+batch_size, len(paths))}/{len(paths)}', flush=True)
+            found = [(p, unit(v)) for p, v in zip(good, vecs)]
+        return found, missing
+
+    for end, (found, missing) in adaptive_batches(
+        paths, batch_size, process, torch.cuda.OutOfMemoryError,
+        torch.cuda.empty_cache, cuda=device == 'cuda'
+    ):
+        result.extend(found)
+        errors.extend(missing)
+        print(f'Visual: {end}/{len(paths)}', flush=True)
     return result, errors
 
 def download_model(name, subdir, min_bytes):
@@ -272,15 +285,32 @@ class BKTree:
             stack.extend(child for edge, child in node[2].items() if dist-radius <= edge <= dist+radius)
         return hits
 
-def duplicate_rows(paths, pmax, dmax):
+def duplicate_fingerprint(p, cache=None):
+    before = fingerprint(p)
+    # Always re-read file bytes. Cache hits avoid decoding and perceptual hashing,
+    # never the exact-content check (timestamps can be preserved by editors).
+    with p.open('rb') as f:
+        sha = hashlib.file_digest(f, 'sha256').hexdigest()
+    values = cache.get(p, before, sha) if cache is not None else None
+    if values is None:
+        im = load_image(p)
+        ph, dh, ratio, contrast = hashes(im)
+        values = ph, dh, ratio, contrast, sha
+        if fingerprint(p) != before:
+            raise OSError('Image changed during duplicate scan')
+        if cache is not None:
+            cache.put(p, before, values)
+    elif fingerprint(p) != before:
+        raise OSError('Image changed during duplicate scan')
+    return values
+
+
+def duplicate_rows(paths, pmax, dmax, cache=None):
     tree, reps, groups, scores, errors = BKTree(), [], [], [], []
     exact = {}
     for i, p in enumerate(paths, 1):
         try:
-            im = load_image(p)
-            ph, dh, ratio, contrast = hashes(im)
-            with p.open('rb') as f:
-                sha = hashlib.file_digest(f, 'sha256').hexdigest()
+            ph, dh, ratio, contrast, sha = duplicate_fingerprint(p, cache)
             match, score = None, None
             if sha in exact:
                 match, score = exact[sha], 'exact bytes'
@@ -335,9 +365,9 @@ def write_csv(run, rows):
     temp = run / 'manifest.csv.tmp'
     with temp.open('w', encoding='utf-8-sig', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['mode', 'group', 'source', 'destination', 'score', 'note', 'status'])
+        w.writerow(['mode', 'group', 'source', 'destination', 'score', 'note', 'status', *QUALITY_FIELDS])
         for row in rows:
-            w.writerow([row.mode, row.group, str(row.source), str(row.destination or ''), row.score, row.note, row.status])
+            w.writerow([row.mode, row.group, str(row.source), str(row.destination or ''), row.score, row.note, row.status, *[row.quality.get(k, '') for k in QUALITY_FIELDS]])
     temp.replace(run / 'manifest.csv')
 
 def write_report(run, rows, action):
@@ -348,7 +378,7 @@ def write_report(run, rows, action):
     parts = ['<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Image Sorter Review</title>',
     '<style>body{font:15px system-ui;background:#f5f6fa;color:#192132;margin:32px;max-width:1500px}h1{margin-bottom:3px}h2{margin-top:30px}section{background:white;border:1px solid #ddd;border-radius:10px;padding:14px;margin:12px 0}article{display:inline-block;width:160px;vertical-align:top;margin:5px}img{width:160px;height:125px;object-fit:contain;background:#e9eaf0;border-radius:5px}small{display:block;overflow-wrap:anywhere}a{color:#1556a1}summary{cursor:pointer;font-weight:600}</style>',
     f'<h1>Image Sorter Review</h1><p>Action: {esc(action)}. Full file list and scores: <a href="manifest.csv">manifest.csv</a>. Only the first 12 images in each group are displayed.</p>',
-    '<p>Groups are suggestions, not guaranteed matches. Review before moving files. Unmatched images are not copied or moved.</p>']
+    '<p>Groups are suggestions, not guaranteed matches. Review before moving files. Unmatched images are not copied or moved. Any quality ranks are scan-time, group-relative heuristics, not deletion decisions.</p>']
     for mode in MODES:
         entries = [(g, rr) for (m,g),rr in by_group.items() if m == mode]
         if not entries:
@@ -356,19 +386,36 @@ def write_report(run, rows, action):
         matched = sum(len(rr) for g,rr in entries if not g.startswith('_'))
         parts.append(f'<h2>{esc(TREE_NAMES[mode].replace("_"," "))} — {matched} grouped images</h2>')
         for g, rr in entries:
+            if mode == 'duplicates' and any(r.quality.get('quality_rank') for r in rr):
+                rr = sorted(rr, key=lambda r: rank_sort_key(r.quality))
             label = f'{g} ({len(rr)} images)'
             parts.append(f'<section><details {"open" if not g.startswith("_") else ""}><summary>{esc(label)}</summary>')
             for r in rr[:12]:
-                path = r.destination if r.destination and r.destination.exists() else r.source
+                if r.status in ('copied', 'moved') and r.destination and r.destination.exists():
+                    path = r.destination
+                elif r.status.startswith('source moved to '):
+                    path = Path(r.status[len('source moved to '):])
+                else:
+                    path = r.source
                 uri = esc(path.as_uri(), quote=True)
-                parts.append(f'<article><a href="{uri}"><img loading="lazy" src="{uri}" alt="{esc(path.name, quote=True)}"></a><small>{esc(path.name)}</small><small>{esc(r.score or r.note)}</small></article>')
+                quality = r.quality
+                quality_html = ''
+                if quality.get('quality_width'):
+                    dimensions = f"{quality['quality_width']} × {quality['quality_height']}"
+                    quality_html += f'<small>{esc(dimensions)} · {esc(quality.get("quality_format", ""))}</small>'
+                if quality.get('quality_rank'):
+                    label = f"Rank {quality['quality_rank']} · {quality['quality_score']}/100"
+                    quality_html += f'<small><strong>{esc(label)}</strong></small>'
+                if quality.get('quality_note'):
+                    quality_html += f'<small>{esc(quality["quality_note"])}</small>'
+                parts.append(f'<article><a href="{uri}"><img loading="lazy" src="{uri}" alt="{esc(path.name, quote=True)}"></a><small>{esc(path.name)}</small><small>{esc(r.score or r.note)}</small>{quality_html}<small>{esc(r.status)}</small></article>')
             if len(rr) > 12:
                 parts.append(f'<p>{len(rr)-12} more; see manifest.csv.</p>')
             parts.append('</details></section>')
     parts.append('</html>')
     (run / 'review.html').write_text('\n'.join(parts), encoding='utf-8')
 
-def sort_images(source, output, mode, action, preset, recursive, yes=False, visual_threshold=None, face_threshold=None, batch_size=12):
+def sort_images(source, output, mode, action, preset, recursive, yes=False, visual_threshold=None, face_threshold=None, batch_size=12, cache_duplicates=False, device_preference='auto', rank_quality=False):
     source, output = source.expanduser().resolve(), output.expanduser().resolve()
     if not source.is_dir():
         raise ValueError('Source folder does not exist.')
@@ -394,13 +441,22 @@ def sort_images(source, output, mode, action, preset, recursive, yes=False, visu
     for m in modes:
         print(f'\n--- {TREE_NAMES[m]} ---')
         if m == 'visual':
-            items, missing = visual_features(paths, batch_size)
+            items, missing = visual_features(paths, batch_size, device_preference)
             rows.extend(embedding_rows(m, items, vt, missing))
         elif m == 'person':
             items, missing = person_features(paths)
             rows.extend(embedding_rows(m, items, ft, missing))
         else:
-            rows.extend(duplicate_rows(paths, pm, dm))
+            if cache_duplicates:
+                with DuplicateCache(default_cache_path()) as cache:
+                    rows.extend(duplicate_rows(paths, pm, dm, cache))
+                    print(f'Duplicate cache: {cache.hits} hits, {cache.misses} misses.', flush=True)
+            else:
+                rows.extend(duplicate_rows(paths, pm, dm))
+    if rank_quality and 'duplicates' in modes:
+        print('\n--- Duplicate quality review ---', flush=True)
+        rank_duplicate_groups(rows, lambda done, total: print(f'Quality: {done}/{total}', flush=True)
+                              if done % 20 == 0 or done == total else None)
     output.mkdir(parents=True, exist_ok=True)
     run = output / time.strftime('ImageSorter_Run_%Y%m%d_%H%M%S')
     while run.exists():
@@ -437,27 +493,8 @@ def sort_images(source, output, mode, action, preset, recursive, yes=False, visu
                 if r.destination is None:
                     continue
                 try:
-                    r.destination.parent.mkdir(parents=True, exist_ok=True)
-                    before = r.source.stat()
-                    # Exclusive create prevents overwrites even if another process creates a file.
-                    with r.destination.open('xb') as out:
-                        try:
-                            with r.source.open('rb') as inp:
-                                shutil.copyfileobj(inp, out)
-                            if action == 'move':
-                                out.flush()
-                                os.fsync(out.fileno())
-                        except BaseException:
-                            out.close()
-                            r.destination.unlink(missing_ok=True)
-                            raise
-                    after = r.source.stat()
-                    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or r.destination.stat().st_size != before.st_size:
-                        r.destination.unlink(missing_ok=True)
-                        raise RuntimeError('Source changed while copying; original retained.')
-                    shutil.copystat(r.source, r.destination)
-                    if action == 'move':
-                        r.source.unlink()  # only after successful copy
+                    # The CLI and GUI use the same SHA-256 verified transfer.
+                    (move_verified if action == 'move' else copy_verified)(r.source, r.destination)
                     r.status = 'copied' if action == 'copy' else 'moved'
                 except Exception as e:
                     r.status = 'error: ' + str(e)
@@ -512,6 +549,7 @@ def main():
         interactive()
         return
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--version', action='version', version=f'ImageSorter {__version__}')
     p.add_argument('source', type=Path)
     p.add_argument('--output', type=Path)
     p.add_argument('--mode', choices=['all', *MODES], default='all')
@@ -522,18 +560,24 @@ def main():
     p.add_argument('--visual-threshold', type=float)
     p.add_argument('--face-threshold', type=float)
     p.add_argument('--batch-size', type=int, default=12)
+    p.add_argument('--device', choices=['auto', 'cpu', 'cuda'], default='auto',
+                   help='Visual model device; CUDA requires a compatible PyTorch build')
+    p.add_argument('--cache', action='store_true',
+                   help='Opt in to local duplicate fingerprint caching')
+    p.add_argument('--quality', action='store_true',
+                   help='Rank matched duplicate images for review; does not change transfer selection')
     args = p.parse_args()
     if args.batch_size < 1:
         p.error('--batch-size must be positive')
     src = args.source.resolve()
     out = args.output or src.parent / (src.name + '_Sorted')
-    sort_images(src, out, args.mode, args.action, args.preset, not args.flat, args.yes, args.visual_threshold, args.face_threshold, args.batch_size)
+    sort_images(src, out, args.mode, args.action, args.preset, not args.flat, args.yes, args.visual_threshold, args.face_threshold, args.batch_size, args.cache, args.device, args.quality)
 
 if __name__ == '__main__':
     try:
         main()
     except KeyboardInterrupt:
-        print('\nStopped by user. No files intentionally deleted.')
+        print('\nStopped by user. Completed file operations may remain; check the output and journals.')
         sys.exit(130)
     except Exception as exc:
         print(f'\nERROR: {exc}', file=sys.stderr)
