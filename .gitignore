@@ -24,3 +24,4 @@ ImageSorter_Run_*/
 .idea/
 Thumbs.db
 .DS_Store
+*.pyc

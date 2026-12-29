@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.0
+- Desktop GUI, scan previews and selected-group verified copying.
+- Preserve CLI launcher; add Windows executable build script.
+- Improve scan process error handling.
+
+
+
 ## v1.0.0 — Original CLI edition
 
 - Local visual similarity, face grouping and duplicate detection.
