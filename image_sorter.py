@@ -33,7 +33,12 @@ PRESETS = {
 }
 TREE_NAMES = {'visual': 'By_Visual_Similarity', 'person': 'By_Person', 'duplicates': 'Near_Duplicates'}
 MODEL_ID = 'facebook/dinov2-small'
-MODEL_ROOT = ROOT / 'models'
+MODEL_ROOT = (
+    Path(os.environ.get('LOCALAPPDATA', str(Path.home())))
+    / 'ImageSorter' / 'models'
+    if getattr(sys, 'frozen', False)
+    else ROOT / 'models'
+)
 
 @dataclass
 class Row:

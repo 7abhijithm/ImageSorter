@@ -1,17 +1,15 @@
-# ImageSorter — v1.0.0
-
-**Original CLI edition · Windows · Python 3.12 · MIT license**
+# ImageSorter v2.0.0 — Desktop Edition
 
 This is a local, automatic photo grouping tool. No image is uploaded to any service. The first setup and first model use need internet access to download dependencies and pretrained model files.
 
 ## Quick start
 
 1. Extract the entire ZIP into a normal folder (not inside the ZIP).
-2. Double-click **Setup.bat** once. It creates a private Python 3.12 environment in `.venv`; it does not replace your existing Python installation. If `py -3.12` is missing, install Python 3.12 for Windows from https://www.python.org/downloads/ and include the Python launcher.
-3. Double-click **Run.bat**. Paste the folder containing your pictures.
-4. Choose **all**, **preview**, and **balanced** for your first scan.
+2. Double-click **Setup.bat** once. It creates a private Python 3.12 environment in `.venv`; it does not change your existing Python 3.15 installation. If `py -3.12` is missing, install Python 3.12 for Windows from https://www.python.org/downloads/ and include the Python launcher.
+3. Double-click **Run.bat** for the desktop GUI, or **Run-CLI.bat** for the command line.
+4. Choose **all** and **balanced**, then Scan / preview.
 5. Open the generated review.html to inspect grouping. The complete classification and source/destination paths are in manifest.csv.
-6. Run again with **copy** once you are satisfied. In single-mode sorting you can also choose **move**, but review first and back up important files.
+6. Select matched groups and click Copy selected groups. CLI move remains available; back up originals first.
 
 ## Modes
 
@@ -62,7 +60,7 @@ Use `--output "D:\Sorted"` to choose an output folder, `--flat` to skip subfolde
 
 ## Performance / privacy
 
-Setup installs CPU PyTorch by default for reliability. If you already have a compatible CUDA-enabled PyTorch installed in this same environment, visual grouping automatically uses CUDA. To enable a compatible NVIDIA GPU, follow the current Windows/Pip/CUDA instructions at https://pytorch.org/get-started/locally/ inside this virtual environment; change the installer only as directed by the official selector. Face grouping uses OpenCV CPU.
+Setup installs CPU PyTorch by default for reliability. If you already have a compatible CUDA-enabled PyTorch installed in this same environment, visual grouping automatically uses CUDA. To enable your RTX 4050, follow the current Windows/Pip/CUDA instructions at https://pytorch.org/get-started/locally/ inside this virtual environment; change the installer only as directed by the official selector. Face grouping uses OpenCV CPU.
 
 Images are processed locally. The report opens images from your own disk, and contains file paths, so don't share it unintentionally. Model downloads are kept in models/. Delete that directory to remove them. No persistent face embeddings are written to disk. Re-running recomputes features. HEIC support uses pillow-heif; animated files use their first frame.
 
@@ -75,6 +73,10 @@ For very large collections, run subsets first: feature extraction takes time, an
 
 This tool's grouping quality depends on the images and is not a substitute for manual verification.
 
-## Development and license
+## Desktop edition
 
-Run `python -m pytest -q` from the repository root after installing the test dependencies (NumPy, Pillow and pytest). The tests use synthetic images and do not require AI model downloads. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md) and [LICENSE](LICENSE). Third-party components have separate terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Run Setup.bat then Run.bat. Run-CLI.bat preserves the original command-line interface. You may copy the old models folder into this folder to reuse downloaded weights. Scan / preview does not move or copy originals. Select rows in matched groups and click Copy selected groups to copy all members of those groups, with SHA-256 verification and no overwrites. The GUI shows the original engine's logs and image previews. Stop terminates the preview subprocess; an incomplete output report may remain. The original CLI move option remains available; use with care. See README.md for original engine behavior and CUDA setup. No NSFW classification. First model use may require internet. GUI copy is synchronous and can temporarily freeze the window for large groups. This build does not yet implement persistent caching, undo, pause/resume, or new matching algorithms. Windows GUI and AI inference require local testing.
+
+## Windows executable
+
+Build with `powershell -ExecutionPolicy Bypass -File .\Build-Windows.ps1 -Version 2.0.0`. The executable uses CPU PyTorch; initial model downloads require internet. Test the GUI and real scans before distribution.
