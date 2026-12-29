@@ -1,17 +1,22 @@
 import pytest
-from safe_copy import copy_verified
+from safe_copy import copy_verified, move_verified
 
-def test_copy(tmp_path):
-    source = tmp_path / "a"
-    dest = tmp_path / "out" / "b"
-    source.write_bytes(b"test")
-    copy_verified(source, dest)
-    assert source.read_bytes() == dest.read_bytes() == b"test"
+@pytest.mark.parametrize("operation", [copy_verified, move_verified])
+def test_transfer(tmp_path, operation):
+    source = tmp_path / "source.bin"
+    dest = tmp_path / "out" / "dest.bin"
+    source.write_bytes(b"sample image bytes")
+    operation(source, dest)
+    assert dest.read_bytes() == b"sample image bytes"
+    assert source.exists() == (operation is copy_verified)
 
-def test_no_overwrite(tmp_path):
-    source, dest = tmp_path / "a", tmp_path / "b"
-    source.write_bytes(b"new")
-    dest.write_bytes(b"old")
+@pytest.mark.parametrize("operation", [copy_verified, move_verified])
+def test_no_overwrite(tmp_path, operation):
+    source = tmp_path / "source.bin"
+    dest = tmp_path / "dest.bin"
+    source.write_bytes(b"source")
+    dest.write_bytes(b"existing")
     with pytest.raises(FileExistsError):
-        copy_verified(source, dest)
-    assert dest.read_bytes() == b"old"
+        operation(source, dest)
+    assert source.read_bytes() == b"source"
+    assert dest.read_bytes() == b"existing"
