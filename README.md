@@ -80,3 +80,39 @@ Run Setup.bat then Run.bat. Run-CLI.bat preserves the original command-line inte
 ## Windows executable
 
 Build with `powershell -ExecutionPolicy Bypass -File .\Build-Windows.ps1 -Version 2.0.0`. The executable uses CPU PyTorch; initial model downloads require internet. Test the GUI and real scans before distribution.
+
+## Version 2.1.0 - Enhanced File Organization
+
+ImageSorter v2.1.0 introduces improved control over file
+organization after scanning.
+
+### New Features
+
+- Post-scan selection of copy or move operations.
+- SHA256 verification of copied files.
+- Verified file moving.
+- Protection against accidental file overwriting.
+- Operation journal for tracking file transfers.
+- Improved GUI process and error handling.
+- Continued support for the command-line interface.
+
+### Safe File Organization
+
+1. Select the source and output folders.
+2. Select the desired image grouping mode.
+3. Run the scan.
+4. Review the results.
+5. Choose whether to copy or move the files.
+6. Review the operation journal.
+
+Copy mode is recommended for important image collections.
+Always maintain a backup before using move mode.
+
+### Available Versions
+
+| Version | Edition |
+|---------|---------|
+| v1.0.0 | Original CLI Edition |
+| v2.0.0 | Desktop GUI Edition |
+| v2.1.0 | Enhanced File Organization Edition |
+
