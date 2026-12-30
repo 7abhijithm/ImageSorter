@@ -2,7 +2,19 @@
 
 **Source version: 2.2.0** · [Downloads and version history](https://github.com/7abhijithm/ImageSorter/releases)
 
-This is a local, automatic photo grouping tool. No image is uploaded to any service. The first setup and first model use need internet access to download dependencies and pretrained model files.
+Find duplicate and visually similar photos, group faces and review the results before changing your files. ImageSorter processes photos locally. Setup and the first use of a model require internet access to download dependencies and model files.
+
+[Quick start](#quick-start) · [Grouping modes](#modes) · [Command line](#command-prompt--powershell) · [Models](#models)
+
+### First scan
+
+Try a small folder with a few duplicates, an edited photo and an unrelated image. Scan and preview the groups, then choose **Copy** into an empty destination. Check the output against the originals before using **Move** on a larger collection.
+
+| Operation | What to expect |
+| --- | --- |
+| Preview | Review the suggested groups without moving or copying originals. Similarity alone cannot establish that two photos are identical. |
+| Copy or move | Transfers use SHA-256 verification. Keep a backup before moving files. |
+| Undo | The desktop app can undo the latest eligible batch in the current session. The CLI has no automatic undo. |
 
 ## Quick start
 
